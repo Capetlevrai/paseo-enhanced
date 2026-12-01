@@ -9,7 +9,7 @@ In Paseo 0.18.2, launching `Paseo.exe "<folder>"` directly opens a second Electr
 To bypass that race and reuse the existing Paseo window:
 
 - **Installed launcher:** `%LOCALAPPDATA%\paseo-context-menu\open-in-paseo.vbs` writes the normalized folder path as UTF-8 JSON (`ADODB.Stream`, preserving accents) to `%LOCALAPPDATA%\paseo-context-menu\open-request.json`, then focuses the existing `Paseo` window (`AppActivate`) or cold-starts `Paseo.exe` without the buggy CLI path arg.
-- **Plugin handoff:** `paseo-quick-chat` polls `quick_chat.consume_pending` every 400 ms (no-op `existsSync` when idle), deletes `open-request.json`, creates the workspace via `paseo.workspaces.create({ source: { kind: "directory", path } })`, and navigates directly into it once connected.
+- **Plugin handoff:** `paseo-quick-chat` listens to `window` `focus` and `visibilitychange` (immediate ~50 ms handoff when Paseo is focused) with a 1500 ms fallback poll on `quick_chat.consume_pending` (no-op `existsSync` when idle), deletes `open-request.json`, creates the workspace via `paseo.workspaces.create({ source: { kind: "directory", path } })`, and navigates directly into it once connected.
 - **Registry keys (`HKCU`, no admin needed):**
   - `HKCU:\Software\Classes\Directory\shell\OpenInPaseo` (`"%1"`)
   - `HKCU:\Software\Classes\Directory\Background\shell\OpenInPaseo` (`"%V"`)
@@ -32,3 +32,22 @@ Built with Paseo's official plugin SDK (`@getpaseo/plugin`, no `app.asar` patche
   - Inserts `plugin:paseo-quick-chat:new-chat` once into `localStorage["@paseo:app-settings"].sidebarNavItems` immediately after `"new-workspace"` and before `"history"` (preserving any later manual reorder in Paseo Settings → Sidebar).
   - On click, calls `quick_chat.open` and navigates straight to `/h/<hostId>/workspace/<workspaceId>`.
 - **Undo:** `setup-quick-chat.ps1 -Remove` removes the plugin from Paseo, restarts the daemon, and deletes `%LOCALAPPDATA%\paseo-enhanced\plugins\paseo-quick-chat\`.
+
+## 3. Startup Optimization (`optimize-paseo.ps1` & Defender exclusions)
+
+### Why Paseo takes 5–11 s on cold start
+Audit of Paseo 0.18.2 (`main.log` + `daemon.log`):
+- By default, `%APPDATA%\paseo\desktop-settings.json` sets `settings.daemon.keepRunningAfterQuit: false`, so closing Paseo kills its daemon.
+- On every reopen, Paseo spawns a fresh worker (`Paseo.exe` 235 MB in Node mode + `app.asar` 126 MB) and serially compiles all 19 built-in plugins via `esbuild.exe` with no disk cache (**~3.0–4.8 s**).
+- Note: built-in plugins are hardcoded in `app.asar` and cannot be disabled cleanly via `config.json`; local speech ONNX models (~950 MB) are lazy-loaded on first use and cost <10 ms at startup.
+
+### Safe optimizations implemented
+1. **`optimize-paseo.ps1`:**
+   - Atomically sets `settings.daemon.keepRunningAfterQuit = true` in `%APPDATA%\paseo\desktop-settings.json` (UTF-8 no BOM, `.bak` backup, requires Paseo closed unless `-Force`). Reopening Paseo skips the entire daemon + 20-plugin compilation step: **UI mount drops to 1.34 s and full connection to 2.07 s** (measured live in `main.log`, down from 4.6–10.9 s).
+   - Cleans rotated `daemon.log.1..10` archives if present.
+   - Optional `-EnableAutostart`: installs `%LOCALAPPDATA%\paseo-enhanced\start-paseo-daemon.vbs` (`windowStyle = 0`, zero visible window) under `HKCU:\Software\Microsoft\Windows\CurrentVersion\Run\PaseoDaemon` to warm the daemon silently at Windows login.
+   - Trade-offs: the daemon stays resident (~300–500 MB RAM) on loopback `127.0.0.1:6767`; Paseo's auto-updater stops it automatically, while manual reinstall requires `paseo daemon stop` first. Revert anytime with `-Undo -All`.
+2. **`add-defender-exclusions.ps1` / `remove-defender-exclusions.ps1`:**
+   - Narrow exclusions only: `C:\Program Files\Paseo` (signed app binaries + `esbuild.exe`), `%USERPROFILE%\.paseo\daemon.log*`, and `%APPDATA%\paseo\logs`.
+   - Deliberately does **not** exclude `~/.paseo` wholesale (agent attachments/data stay scanned), `%APPDATA%\paseo` wholesale, `models/` (not read at startup), or the `Paseo.exe` process.
+

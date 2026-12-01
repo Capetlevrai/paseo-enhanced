@@ -9,7 +9,7 @@ const ITEM_ID = "new-chat";
 const ITEM_KEY = `plugin:paseo-quick-chat:${ITEM_ID}`;
 const APP_SETTINGS_STORAGE = "@paseo:app-settings";
 const BUILTIN_HEADER_ORDER = ["new-workspace", "history", "search", "schedules"] as const;
-const CONTEXT_MENU_POLL_MS = 400;
+const CONTEXT_MENU_POLL_MS = 1500;
 
 interface KeyValueStore {
   getItem(key: string): string | null;
@@ -112,9 +112,29 @@ function QuickChatItem({ host }: PluginSidebarItemProps) {
     const timer = setInterval(() => {
       void check();
     }, CONTEXT_MENU_POLL_MS);
+    const onFocus = () => {
+      void check();
+    };
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void check();
+      }
+    };
+    const win = globalThis as {
+      addEventListener?: (type: string, listener: () => void) => void;
+      removeEventListener?: (type: string, listener: () => void) => void;
+    };
+    win.addEventListener?.("focus", onFocus);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
     return () => {
       active = false;
       clearInterval(timer);
+      win.removeEventListener?.("focus", onFocus);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
     };
   }, [consumePendingOpen, host.id]);
 
