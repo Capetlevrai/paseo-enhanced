@@ -83,15 +83,14 @@ if (-not (Test-Path -LiteralPath $configPath)) {
     throw "config.json de Paseo introuvable ($configPath). Ouvrez Paseo une premiere fois avant d'executer ce script."
 }
 
-# 1. Ensure third-party plugins are enabled in ~/.paseo/config.json (same requirement as ia-locale)
+# 1. Ensure third-party plugins are enabled and plugin is registered in ~/.paseo/config.json
 $needsRestart = $false
 $json = [System.IO.File]::ReadAllText($configPath, $utf8NoBom) | ConvertFrom-Json
+$beforeCfg = $json | ConvertTo-Json -Depth 32 -Compress
+
 $peProp = $json.PSObject.Properties["pluginsEnabled"]
 if ($null -eq $peProp -or $peProp.Value -ne $true) {
     $json | Add-Member -NotePropertyName "pluginsEnabled" -NotePropertyValue $true -Force
-    $serialized = $json | ConvertTo-Json -Depth 32
-    $null = $serialized | ConvertFrom-Json
-    Write-FileAtomic $configPath ($serialized + "`n") "$configPath.bak"
     Write-Host "[OK] Plugins tiers actives dans ~/.paseo/config.json (pluginsEnabled: true)." -ForegroundColor Green
     $needsRestart = $true
 }
@@ -104,15 +103,34 @@ New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destDir) | Out-Nu
 Copy-Item -Path $srcDir -Destination $destDir -Recurse -Force
 Write-Host "[OK] Fichiers du plugin copies dans $destDir" -ForegroundColor Green
 
-# 3. Register or reload plugin in Paseo
-$ls = Invoke-Native $paseo @("plugin", "ls", $pluginId, "--json")
-$alreadyInstalled = ($ls.Code -eq 0 -and $ls.Output -match ('"' + [regex]::Escape($pluginId) + '"'))
-
-if (-not $alreadyInstalled) {
-    $r = Invoke-Native $paseo @("plugin", "add", $destDir)
-    if ($r.Code -ne 0) { throw "Installation du plugin echouee : $($r.Output)" }
-    Write-Host "[OK] Plugin '$pluginId' enregistre dans Paseo." -ForegroundColor Green
+# 3. Ensure plugin entry exists in ~/.paseo/config.json (works even when Paseo daemon is stopped)
+if ($null -eq $json.PSObject.Properties["plugins"] -or $null -eq $json.plugins) {
+    $json | Add-Member -NotePropertyName "plugins" -NotePropertyValue ([pscustomobject]@{}) -Force
+}
+$pluginProp = $json.plugins.PSObject.Properties[$pluginId]
+$desiredEntry = [pscustomobject]@{
+    source  = "directory"
+    path    = $destDir
+    enabled = $true
+}
+if ($null -eq $pluginProp -or $null -eq $pluginProp.Value -or $pluginProp.Value.path -cne $destDir -or $pluginProp.Value.enabled -ne $true) {
+    $json.plugins | Add-Member -NotePropertyName $pluginId -NotePropertyValue $desiredEntry -Force
     $needsRestart = $true
+}
+
+$afterCfg = $json | ConvertTo-Json -Depth 32 -Compress
+if ($afterCfg -cne $beforeCfg) {
+    $serialized = $json | ConvertTo-Json -Depth 32
+    $null = $serialized | ConvertFrom-Json
+    Write-FileAtomic $configPath ($serialized + "`n") "$configPath.bak"
+    Write-Host "[OK] Plugin '$pluginId' enregistre dans ~/.paseo/config.json." -ForegroundColor Green
+}
+
+# 4. Reload or restart Paseo daemon if currently running
+$status = Invoke-Native $paseo @("status")
+if ($status.Code -ne 0) {
+    Write-Host "[OK] Paseo est ferme : le plugin '$pluginId' se chargera automatiquement au prochain lancement de Paseo." -ForegroundColor Cyan
+    return
 }
 
 if ($needsRestart) {
@@ -124,7 +142,6 @@ if ($needsRestart) {
         Write-Host "[OK] Daemon Paseo redemarre." -ForegroundColor Green
     }
 } else {
-    $null = Invoke-Native $paseo @("plugin", "enable", $pluginId)
     $r2 = Invoke-Native $paseo @("plugin", "reload", $pluginId)
     if ($r2.Code -ne 0) {
         Write-Host "[..] Rechargement simple impossible, redemarrage du daemon Paseo..." -ForegroundColor Cyan
