@@ -2,13 +2,14 @@ import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plug
 import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/react-native";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { useCallback, useState } from "react";
-import { openQuickChatRpc } from "./shared/rpc";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { consumePendingOpenRpc, openQuickChatRpc } from "./shared/rpc";
 
 const ITEM_ID = "new-chat";
 const ITEM_KEY = `plugin:paseo-quick-chat:${ITEM_ID}`;
 const APP_SETTINGS_STORAGE = "@paseo:app-settings";
 const BUILTIN_HEADER_ORDER = ["new-workspace", "history", "search", "schedules"] as const;
+const CONTEXT_MENU_POLL_MS = 400;
 
 interface KeyValueStore {
   getItem(key: string): string | null;
@@ -85,8 +86,37 @@ function navigateToWorkspaceRoute(hostId: string, workspaceId: string): void {
 
 function QuickChatItem({ host }: PluginSidebarItemProps) {
   const openQuickChat = useRpc(openQuickChatRpc);
+  const consumePendingOpen = useRpc(consumePendingOpenRpc);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const pollingRef = useRef(false);
+
+  // Listen for Windows Explorer "Ouvrir dans Paseo" requests without triggering Paseo's second-instance race
+  useEffect(() => {
+    let active = true;
+    const check = async () => {
+      if (!active || pollingRef.current) return;
+      pollingRef.current = true;
+      try {
+        const res = await consumePendingOpen({});
+        if (active && res?.pending?.workspaceId) {
+          navigateToWorkspaceRoute(host.id, res.pending.workspaceId);
+        }
+      } catch {
+        // Ignore transient poll errors while daemon reconnects
+      } finally {
+        pollingRef.current = false;
+      }
+    };
+    void check();
+    const timer = setInterval(() => {
+      void check();
+    }, CONTEXT_MENU_POLL_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [consumePendingOpen, host.id]);
 
   const handlePress = useCallback(async () => {
     if (busy) return;

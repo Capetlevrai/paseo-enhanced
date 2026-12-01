@@ -9,3 +9,16 @@ export const openQuickChatRpc = defineRpc({
     path: z.string(),
   }),
 });
+
+export const consumePendingOpenRpc = defineRpc({
+  name: "quick_chat.consume_pending",
+  input: z.object({}),
+  output: z.object({
+    pending: z
+      .object({
+        workspaceId: z.string(),
+        path: z.string(),
+      })
+      .nullable(),
+  }),
+});

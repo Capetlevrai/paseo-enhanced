@@ -4,9 +4,12 @@ Technical reference for agents and maintainers covering the Windows Explorer rig
 
 ## 1. Windows Explorer Right-Click Menu (`install.ps1` / `uninstall.ps1`)
 
-Paseo 0.18.2 natively parses a positional absolute directory path on startup and in `second-instance` (`parseOpenProjectPathFromArgv`), opening that folder directly in Paseo.
+In Paseo 0.18.2, launching `Paseo.exe "<folder>"` directly opens a second Electron window and hits a startup race in `openProjectDirectly` (the pending path is consumed before the daemon WebSocket connects, leaving the window on *"Espace de travail indisponible"*).
 
-- **Installed launcher:** `%LOCALAPPDATA%\paseo-context-menu\open-in-paseo.vbs` (runs `Paseo.exe "<path>"` with zero console window and normalizes trailing backslashes, including drive roots like `C:\` → `C:\.`, so Electron's argv quote parser never breaks).
+To bypass that race and reuse the existing Paseo window:
+
+- **Installed launcher:** `%LOCALAPPDATA%\paseo-context-menu\open-in-paseo.vbs` writes the normalized folder path as UTF-8 JSON (`ADODB.Stream`, preserving accents) to `%LOCALAPPDATA%\paseo-context-menu\open-request.json`, then focuses the existing `Paseo` window (`AppActivate`) or cold-starts `Paseo.exe` without the buggy CLI path arg.
+- **Plugin handoff:** `paseo-quick-chat` polls `quick_chat.consume_pending` every 400 ms (no-op `existsSync` when idle), deletes `open-request.json`, creates the workspace via `paseo.workspaces.create({ source: { kind: "directory", path } })`, and navigates directly into it once connected.
 - **Registry keys (`HKCU`, no admin needed):**
   - `HKCU:\Software\Classes\Directory\shell\OpenInPaseo` (`"%1"`)
   - `HKCU:\Software\Classes\Directory\Background\shell\OpenInPaseo` (`"%V"`)
