@@ -1,0 +1,9 @@
+{
+  "id": "paseo-quick-chat",
+  "name": "Nouveau Chat (Windows)",
+  "description": "Ajoute un bouton Nouveau chat dans la barre latérale (entre Nouvel espace de travail et Historique) : crée Bureau\\Paseo s'il n'existe pas et ouvre directement une nouvelle conversation dedans.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.18.0"
+  }
+}
